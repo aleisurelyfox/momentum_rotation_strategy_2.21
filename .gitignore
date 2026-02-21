@@ -1,0 +1,13 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Results and logs
+results/
+logs/
+*.log
+
+# System files
+.DS_Store
+Thumbs.db
