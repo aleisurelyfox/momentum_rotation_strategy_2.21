@@ -23,8 +23,9 @@ def select_top_k(momentum_df, schedule, top_k):
     返回:
         weights: 目标持仓权重矩阵 (行=日期, 列=资产)
     '''
-    # 初始化权重矩阵，全部设为 0.0
-    weights = pd.DataFrame(0.0, index=momentum_df.index, columns=momentum_df.columns)
+    # 初始化权重矩阵，全部设为 NaN
+    # 使用 NaN 是为了后续 ffill 时只填充非调仓日，而不覆盖调仓日的 0.0 (即卖出)
+    weights = pd.DataFrame(np.nan, index=momentum_df.index, columns=momentum_df.columns)
     
     # 获取所有需要调仓的日期
     rebalance_dates = schedule[schedule].index
@@ -41,7 +42,6 @@ def select_top_k(momentum_df, schedule, top_k):
         sorted_assets = row.sort_values(ascending=False)
         
         # 筛选出动量为正的前 Top K 个资产
-        # 逻辑：即使排名前几，如果动量是负的（在跌），我们也不买
         selected = []
         for asset, mom in sorted_assets.items():
             if mom > 0 and not np.isnan(mom):
@@ -51,6 +51,9 @@ def select_top_k(momentum_df, schedule, top_k):
                 break
         
         # 分配权重
+        # 首先将当天的所有权重重置为 0.0 (表示默认不持有)
+        weights.loc[date] = 0.0
+        
         # 采用等权重分配：如果有 N 个被选中的资产，每个分配 1/N 的仓位
         if selected:
             w = 1.0 / len(selected)
@@ -58,11 +61,9 @@ def select_top_k(momentum_df, schedule, top_k):
                 weights.loc[date, asset] = w
                 
     # --- 权重填充 (Forward Fill) ---
-    # 上面的循环只在“调仓日”填入了权重，其他日子的权重还是 0。
-    # 实际操作中，如果你在调仓日买入了资产，你会一直持有直到下一个调仓日。
-    # 所以我们使用 ffill() 将调仓日的权重“延续”到后续的日子。
-    # fillna(0.0) 是为了处理最开始的一段时间（第一次调仓前），仓位为 0。
-    weights = weights.replace(0.0, np.nan).ffill().fillna(0.0)
+    # 此时，调仓日有具体的权重 (0.0 或正值)，非调仓日为 NaN。
+    # ffill 会把上一个调仓日的权重延续到下一个调仓日之前。
+    weights = weights.ffill().fillna(0.0)
     
     return weights
 

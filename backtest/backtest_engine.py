@@ -107,9 +107,33 @@ def run_backtest(price_open_df, price_close_df, config):
     # axis=0 表示按日期对齐相乘
     weights_final = weights_ma.mul(total_exposure, axis=0).fillna(0.0)
     
-    # --- 7. 计算最终策略净值 ---
+    # --- 7. 计算最终策略净值 (含交易成本) ---
+    print("正在计算最终净值 (扣除交易成本)...")
+    
+    # 原始策略收益 (Gross Return)
     # 最终策略收益 = 昨天的最终持仓 * 今天的资产收益
-    final_strategy_ret = (weights_final.shift(1) * asset_returns).sum(axis=1)
+    gross_strategy_ret = (weights_final.shift(1) * asset_returns).sum(axis=1)
+    
+    # 计算交易成本 (Transaction Costs)
+    # 每日持仓变化量 (Delta Weights)
+    # diff() 计算今天持仓与昨天持仓的差值
+    delta_weights = weights_final.diff().fillna(0.0)
+    
+    # 买入金额：权重增加的部分
+    buy_turnover = delta_weights[delta_weights > 0].sum(axis=1).fillna(0.0)
+    
+    # 卖出金额：权重减少的部分 (取绝对值)
+    sell_turnover = -delta_weights[delta_weights < 0].sum(axis=1).fillna(0.0)
+    
+    # 总交易成本
+    # 如果 config 中没有定义成本参数，默认设为 0
+    buy_cost_rate = getattr(config, 'BUY_COST', 0.0)
+    sell_cost_rate = getattr(config, 'SELL_COST', 0.0)
+    
+    total_cost = (buy_turnover * buy_cost_rate) + (sell_turnover * sell_cost_rate)
+    
+    # 净收益 (Net Return) = 原始收益 - 交易成本
+    final_strategy_ret = gross_strategy_ret - total_cost
     
     # 计算净值 (Net Asset Value, NAV)
     # cumprod() 是累乘，计算复利

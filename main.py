@@ -72,13 +72,16 @@ def main():
     # 第三步：计算绩效指标 (Calculate Metrics)
     # -----------------------------------------------------------
     print("\n3. 计算绩效指标...")
-    metrics = calculate_metrics(strat_ret, bench_ret, strat_conf.RISK_FREE_RATE)
+    metrics = calculate_metrics(strat_ret, bench_ret, strat_conf.RISK_FREE_RATE, daily_weights=weights)
     
     # 在控制台打印核心指标
     print("-" * 30)
     print("年化收益率 (Annual Return): {:.2%}".format(metrics['年化收益率']))
     print("夏普比率 (Sharpe Ratio):   {:.2f}".format(metrics['夏普比率']))
     print("最大回撤 (Max Drawdown):   {:.2%}".format(metrics['最大回撤']))
+    print("日胜率 (Win Rate):         {:.2%}".format(metrics['日胜率']))
+    print("日盈亏比 (P/L Ratio):      {:.2f}".format(metrics['日盈亏比']))
+    print("平均日换手率 (Turnover):   {:.2%}".format(metrics['平均日换手率']))
     print("-" * 30)
     
     # -----------------------------------------------------------
@@ -98,17 +101,33 @@ def main():
     peak = cum_ret.cummax()
     dd = (cum_ret - peak) / peak
     
-    # 生成并保存图表
-    dash_path = os.path.join(result_dir, "dashboard.png")
-    plot_dashboard(nav, bench_nav, dd, weights, dash_path)
+    # 调用 visualization 模块绘制仪表盘
+    print("正在绘制图表...")
+    plot_dashboard(
+        nav=nav,
+        bench_nav=bench_nav,
+        drawdown=dd,
+        weights=weights,
+        metrics=metrics, # 传入计算好的指标
+        save_path=os.path.join(result_dir, "dashboard.png")
+    )
     
-    # 收集需要保存的参数（提取全大写的变量）
+    # 保存数据文件
+    print("正在保存数据...")
+    # 组合净值数据
+    nav_df = pd.DataFrame({
+        'Strategy': nav,
+        'Benchmark': bench_nav
+    })
+    
+    # 只保存配置模块中的大写变量（即配置参数），过滤掉内置变量
     params = {k: v for k, v in vars(strat_conf).items() if k.isupper()}
     
-    # 保存所有数据到文件
-    save_results(result_dir, metrics, params, weights, nav)
+    # 传入 weights 以保存持仓权重
+    save_results(result_dir, metrics, params, weights, nav_df)
     
-    print("\n所有任务完成。")
+    print("\n=== 回测完成 (Backtest Completed) ===")
+    print(f"结果已保存至: {result_dir}")
 
 if __name__ == "__main__":
     main()

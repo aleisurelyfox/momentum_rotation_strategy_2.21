@@ -32,7 +32,10 @@ def save_results(result_dir, metrics, params, rebalance_log, nav_df):
         # 将 numpy 数据类型转换为 Python 原生 float，否则 json 无法序列化
         # 并将部分指标格式化为百分数
         m_serializable = {}
-        percentage_metrics = ['总收益率', '年化收益率', '年化波动率', '最大回撤', '跑赢基准胜率']
+        percentage_metrics = [
+            '总收益率', '年化收益率', '年化波动率', '最大回撤', '跑赢基准胜率',
+            '日胜率', '平均日收益', '单日最大涨幅', '单日最大跌幅', '平均日换手率'
+        ]
         
         for k, v in metrics.items():
             if k in percentage_metrics:

@@ -8,7 +8,7 @@ import pandas as pd
 # 该模块用于计算量化策略的各项核心评价指标。
 # 通过这些指标，我们可以客观地评价策略的好坏。
 
-def calculate_metrics(strategy_ret, benchmark_ret, risk_free_rate=0.0):
+def calculate_metrics(strategy_ret, benchmark_ret, risk_free_rate=0.0, daily_weights=None):
     '''
     计算策略的绩效指标。
     
@@ -16,6 +16,7 @@ def calculate_metrics(strategy_ret, benchmark_ret, risk_free_rate=0.0):
         strategy_ret: 策略的每日收益率序列
         benchmark_ret: 基准的每日收益率序列 (可选)
         risk_free_rate: 无风险利率 (年化，例如 0.03)
+        daily_weights: 每日持仓权重 DataFrame (用于计算换手率)
         
     返回:
         metrics: 包含各项指标的字典
@@ -61,7 +62,90 @@ def calculate_metrics(strategy_ret, benchmark_ret, risk_free_rate=0.0):
     peak = cum_ret.cummax() # 历史最高点序列
     dd = (cum_ret - peak) / peak # 当前点距离最高点的跌幅
     metrics['最大回撤'] = dd.min() # 取最小（即负得最多）的值
+
+    # --- 新增指标 (B类: 交易与盈亏特征) ---
     
+    # 日胜率 (Daily Win Rate)
+    # 收益 > 0 的交易日天数 / 总交易日天数
+    win_days = (strategy_ret > 0).sum()
+    loss_days = (strategy_ret < 0).sum()
+    total_trade_days = win_days + loss_days
+    if total_trade_days > 0:
+        daily_win_rate = win_days / total_trade_days
+    else:
+        daily_win_rate = 0.0
+    metrics['日胜率'] = daily_win_rate
+
+    # 日盈亏比 (Profit/Loss Ratio)
+    # 平均盈利日的收益 / |平均亏损日的收益|
+    avg_win = strategy_ret[strategy_ret > 0].mean() if win_days > 0 else 0.0
+    avg_loss = strategy_ret[strategy_ret < 0].mean() if loss_days > 0 else 0.0
+    if abs(avg_loss) > 0:
+        pl_ratio = avg_win / abs(avg_loss)
+    else:
+        pl_ratio = 0.0 # 避免除以零
+    metrics['日盈亏比'] = pl_ratio
+    
+    # 平均日收益 (Average Daily Return)
+    metrics['平均日收益'] = strategy_ret.mean()
+
+    # --- 新增指标 (A类补充: 进阶风险收益比) ---
+    
+    # 卡尔玛比率 (Calmar Ratio)
+    # 年化收益率 / |最大回撤|
+    max_dd = abs(dd.min())
+    if max_dd > 0:
+        calmar = ann_ret / max_dd
+    else:
+        calmar = 0.0
+    metrics['卡尔玛比率'] = calmar
+
+    # --- 新增指标 (C类: 极端情况与连胜连败) ---
+    
+    # 单日最大涨跌幅
+    metrics['单日最大涨幅'] = strategy_ret.max()
+    metrics['单日最大跌幅'] = strategy_ret.min()
+    
+    # 最大连续盈利/亏损天数
+    # 通过判断收益率正负符号的变化来计算
+    signs = np.sign(strategy_ret)
+    # 过滤掉 0 (无交易日)
+    signs = signs[signs != 0]
+    
+    if len(signs) > 0:
+        # 寻找连续段
+        # 比较当前元素和下一个元素是否不相等，不相等的位置即为分界点
+        change_points = (signs != signs.shift()).cumsum()
+        # 统计每个分界段的长度
+        streaks = signs.groupby(change_points).count()
+        # 获取每段的符号（取每段第一个值即可）
+        streak_signs = signs.groupby(change_points).first()
+        
+        max_win_streak = streaks[streak_signs > 0].max() if (streak_signs > 0).any() else 0
+        max_loss_streak = streaks[streak_signs < 0].max() if (streak_signs < 0).any() else 0
+    else:
+        max_win_streak = 0
+        max_loss_streak = 0
+        
+    metrics['最大连续盈利天数'] = max_win_streak
+    metrics['最大连续亏损天数'] = max_loss_streak
+
+    # --- 新增指标 (D类: 运营成本/换手率) ---
+    
+    # 换手率 (Turnover Rate)
+    # 计算每日持仓权重的变化量 (双边换手率通常指买入+卖出，这里计算单边或者总变动)
+    # 这里计算总变动 sum(|w_t - w_{t-1}|)
+    if daily_weights is not None:
+        # 填充缺失值，确保计算连续
+        w_filled = daily_weights.fillna(0.0)
+        # 计算每日变动绝对值之和
+        daily_turnover = w_filled.diff().abs().sum(axis=1)
+        # 平均日换手率
+        avg_turnover = daily_turnover.mean()
+        metrics['平均日换手率'] = avg_turnover
+    else:
+        metrics['平均日换手率'] = 0.0
+
     # 6. Alpha 和 Beta (相对于基准)
     if benchmark_ret is not None:
         # 确保日期对齐
