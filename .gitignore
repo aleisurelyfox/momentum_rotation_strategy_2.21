@@ -7,6 +7,10 @@ __pycache__/
 results/
 logs/
 *.log
+monitor_error.log
+
+# Data backups
+dataset/daily_data/
 
 # System files
 .DS_Store

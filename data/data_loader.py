@@ -18,6 +18,7 @@ import numpy as np
 def _detect_column(df, candidates):
     """
     辅助函数：在 DataFrame 的列名中查找匹配的候选列名。
+    会忽略列名中的空格，并进行不区分大小写的匹配。
     
     参数:
         df: 数据表
@@ -26,10 +27,15 @@ def _detect_column(df, candidates):
     返回:
         找到的列名，如果没找到则返回 None。
     """
-    cols = df.columns
-    for c in candidates:
-        if c in cols:
-            return c
+    cols = df.columns.tolist()
+    # 预处理列名：转为小写并去掉空格
+    processed_cols = {str(c).replace(" ", "").lower(): c for c in cols}
+    
+    for cand in candidates:
+        cand_processed = str(cand).replace(" ", "").lower()
+        if cand_processed in processed_cols:
+            return processed_cols[cand_processed]
+            
     return None
 
 def load_excel_data_from_dir(data_dir: str):
@@ -92,8 +98,14 @@ def load_excel_data_from_dir(data_dir: str):
 
             # 只有当找到了日期和收盘价，数据才有效
             if date_col and close_col:
+                # 剔除日期或收盘价为空的行
+                df = df.dropna(subset=[date_col, close_col])
+                
                 # 将日期列转换为标准的 datetime 格式
-                df[date_col] = pd.to_datetime(df[date_col])
+                df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+                
+                # 再次剔除日期转换失败的行
+                df = df.dropna(subset=[date_col])
                 
                 # 按日期排序，并设置为索引（Index）
                 # 设置为索引后，我们可以通过日期来快速查找数据

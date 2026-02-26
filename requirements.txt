@@ -1,3 +1,6 @@
 streamlit
 plotly
 pandas
+openpyxl
+akshare
+win10toast

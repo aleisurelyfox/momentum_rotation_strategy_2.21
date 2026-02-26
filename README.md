@@ -28,8 +28,9 @@ momentum_rotation_strategy_2.21/
 │   └── strategy_config.py      #   - 策略配置：动量参数、风控参数、交易成本等
 │
 ├── data/                       # [数据模块]
-│   ├── data_loader.py          #   - 数据加载：读取 CSV 文件，处理日期索引
-│   └── data_processor.py       #   - 数据处理：数据清洗、对齐、重采样
+│   ├── data_loader.py          #   - 数据加载：读取 Excel 文件，处理日期索引
+│   ├── data_processor.py       #   - 数据处理：数据清洗、对齐、重采样
+│   └── data_updater.py         #   - 数据更新：自动从接口 (AkShare) 获取最新行情并更新 Excel
 │
 ├── strategy/                   # [策略模块]
 │   ├── momentum_strategy.py    #   - 核心策略：动量计算、选股逻辑 (Top K)、风控逻辑
@@ -38,13 +39,41 @@ momentum_rotation_strategy_2.21/
 ├── backtest/                   # [回测模块]
 │   └── backtest_engine.py      #   - 回测引擎：执行回测循环，计算收益、成本、净值
 │
-└── utils/                      # [工具模块]
-    ├── file_io.py              #   - 文件 I/O：结果保存、日志记录
-    ├── performance_metrics.py  #   - 绩效指标：计算年化收益、夏普、回撤等
-    └── visualization.py        #   - 可视化：绘制静态图表 (matplotlib/seaborn)
+├── utils/                      # [工具模块]
+│   ├── file_io.py              #   - 文件 I/O：结果保存、日志记录
+│   ├── performance_metrics.py  #   - 绩效指标：计算年化收益、夏普、回撤等
+│   ├── visualization.py        #   - 可视化：绘制静态图表 (matplotlib/seaborn)
+│   └── strategy_notifier.py    #   - 智能提醒：计算当前持仓、下次调仓日并发送桌面通知
+│
+├── update_data.bat             # [脚本] 一键更新数据并发送策略状态提醒
+├── check_strategy.bat          # [脚本] 一键检查当前策略状态并发送桌面通知
+├── silent_check.vbs            # [脚本] 静默运行提醒脚本（无黑框，适合开机自启）
+└── requirements.txt            # [配置] 项目依赖库列表 (新增 akshare, win10toast)
 ```
 
-## 3. 核心模块逻辑详解 (Core Logic)
+## 3. 自动化与智能提醒功能 (Automation & Notification)
+
+为了提升实盘指导意义，项目集成了自动化数据更新与桌面智能提醒功能：
+
+### 3.1 自动数据更新 (`data/data_updater.py`)
+*   **功能**：通过 `AkShare` 接口自动获取 A 股 ETF 和股票的最新日线行情。
+*   **逻辑**：脚本会自动扫描 `dataset/` 目录下的所有 Excel 文件，提取文件名中的 6 位代码，并更新对应的历史数据，无需人工干预。
+
+### 3.2 策略智能提醒 (`utils/strategy_notifier.py`)
+*   **功能**：基于最新数据实时计算策略状态，并通过 Windows 桌面气泡进行通知。
+*   **提示内容**：
+    *   **非调仓日**：提示当前持有的资产列表、下次预计调仓日期以及数据截至时间。
+    *   **调仓日**：对比前一日持仓，精准提示“买入”、“卖出”、“加仓”、“减仓”的具体指令。
+
+### 3.3 使用说明 (Usage)
+*   **一键更新与提醒**：双击运行 `update_data.bat`。它会先更新所有数据，随后弹出最新的策略操作建议。
+*   **仅检查状态**：双击运行 `check_strategy.bat`。
+*   **开机自启动设置**：
+    1.  按下 `Win + R`，输入 `shell:startup`。
+    2.  将 `silent_check.vbs` 的**快捷方式**放入该文件夹。
+    3.  **效果**：每天开机后，系统会自动在后台完成计算并在右下角弹出最新的策略提醒。
+
+## 4. 核心模块逻辑详解 (Core Logic)
 
 ### 3.1 配置模块 (`config/`)
 *   **`basic_config.py`**: 定义了数据的输入路径 (`DATA_PATH`) 和回测结果的保存路径 (`RESULTS_PATH`)。它还设定了回测的起止时间 (`START_DATE`, `END_DATE`)。
