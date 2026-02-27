@@ -155,7 +155,37 @@ class StrategyNotifier:
         else:
             is_rebalance_day = False
         
-        # 8. 如果是调仓日，计算操作指令
+        # 8. 获取“最近一次”已发生的调仓信息 (不包含今天)
+        past_rebalance_dates = rebalance_dates[rebalance_dates < last_date]
+        last_rebalance_info = {"date": "无记录", "actions": []}
+        
+        if len(past_rebalance_dates) > 0:
+            last_rebal_date = past_rebalance_dates[-1]
+            last_rebalance_info["date"] = last_rebal_date.strftime("%Y-%m-%d")
+            
+            # 计算那天的操作
+            idx_list = weights_final.index.tolist()
+            try:
+                curr_idx = idx_list.index(last_rebal_date)
+                if curr_idx > 0:
+                    p_date = idx_list[curr_idx - 1]
+                    p_weights = weights_final.loc[p_date]
+                    c_weights = weights_final.loc[last_rebal_date]
+                    
+                    rebal_actions = []
+                    for asset in p_weights.index:
+                        name = name_mapping.get(asset, "未知资产")
+                        if p_weights[asset] > 0 and c_weights[asset] == 0:
+                            rebal_actions.append(f"卖出 {asset}({name})")
+                    for asset in c_weights.index:
+                        name = name_mapping.get(asset, "未知资产")
+                        if c_weights[asset] > 0 and p_weights[asset] == 0:
+                            rebal_actions.append(f"买入 {asset}({name})")
+                    last_rebalance_info["actions"] = rebal_actions
+            except:
+                pass
+
+        # 9. 如果是调仓日，计算今日操作指令
         actions = []
         if is_rebalance_day and len(weights_final) > 1:
             # 找到前一个有效的交易日索引
@@ -168,17 +198,19 @@ class StrategyNotifier:
                     
                     # 卖出：之前有，现在没有或减少
                     for asset in prev_weights.index:
+                        name = name_mapping.get(asset, "未知资产")
                         if prev_weights[asset] > 0 and current_weights[asset] == 0:
-                            actions.append(f"【卖出】{asset} (全部)")
+                            actions.append(f"【卖出】{asset} ({name})")
                         elif prev_weights[asset] > current_weights[asset] and current_weights[asset] > 0:
-                            actions.append(f"【减仓】{asset}")
+                            actions.append(f"【减仓】{asset} ({name})")
                     
                     # 买入：之前没有，现在有或增加
                     for asset in current_weights.index:
+                        name = name_mapping.get(asset, "未知资产")
                         if current_weights[asset] > 0 and prev_weights[asset] == 0:
-                            actions.append(f"【买入】{asset}")
+                            actions.append(f"【买入】{asset} ({name})")
                         elif current_weights[asset] > prev_weights[asset] and prev_weights[asset] > 0:
-                            actions.append(f"【加仓】{asset}")
+                            actions.append(f"【加仓】{asset} ({name})")
             except (ValueError, IndexError):
                 pass
 
@@ -186,6 +218,7 @@ class StrategyNotifier:
             "date": last_date.strftime("%Y-%m-%d"),
             "holdings": holdings_with_names,
             "next_rebalance": next_rebalance_date.strftime("%Y-%m-%d"),
+            "last_rebalance_info": last_rebalance_info,
             "is_rebalance_day": is_rebalance_day,
             "actions": actions
         }

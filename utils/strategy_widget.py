@@ -85,9 +85,40 @@ class StrategyWidget:
         self.root.attributes("-topmost", True)
         self.setup_styles()
         
-        # 主容器
-        self.main_container = tk.Frame(self.root, bg=self.colors['bg'], padx=15, pady=15)
-        self.main_container.pack(fill=tk.BOTH, expand=True)
+        # --- 新增滚动条支持 ---
+        # 1. 创建底部固定栏 (刷新按钮和状态)
+        self.fixed_footer = tk.Frame(self.root, bg=self.colors['bg'], padx=15, pady=(0, 10))
+        self.fixed_footer.pack(side=tk.BOTTOM, fill=tk.X)
+        
+        self.refresh_btn = tk.Button(self.fixed_footer, text="🔄 刷新数据", command=self.update_data,
+                                   font=("Microsoft YaHei UI", 10), bg=self.colors['primary'], 
+                                   fg='white', activebackground='#357ABD', activeforeground='white',
+                                   relief=tk.FLAT, pady=8, cursor="hand2")
+        self.refresh_btn.pack(fill=tk.X)
+        
+        self.status_var = tk.StringVar(value="准备就绪")
+        self.status_bar = tk.Label(self.fixed_footer, textvariable=self.status_var, font=("Microsoft YaHei UI", 8),
+                                 bg=self.colors['bg'], fg=self.colors['text_light'], pady=5)
+        self.status_bar.pack()
+
+        # 2. 创建滚动区域
+        self.canvas = tk.Canvas(self.root, bg=self.colors['bg'], highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.root, orient="vertical", command=self.canvas.yview)
+        
+        # 主容器 (放在 Canvas 中)
+        self.main_container = tk.Frame(self.canvas, bg=self.colors['bg'], padx=15, pady=15)
+        
+        # 绑定滚动事件
+        self.canvas_window = self.canvas.create_window((0, 0), window=self.main_container, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        
+        self.scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        # 绑定尺寸变化
+        self.main_container.bind("<Configure>", self._on_frame_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
         
         # 头部: 标题和日期
         self.header_frame = tk.Frame(self.main_container, bg=self.colors['bg'])
@@ -103,24 +134,11 @@ class StrategyWidget:
         # 卡片 1: 当前持仓
         self.create_card("当前持仓", "holdings")
         
-        # 卡片 2: 下次调仓建议
+        # 卡片 2: 调仓记录 (新增)
+        self.create_card("最近一次调仓记录", "history")
+        
+        # 卡片 3: 下次调仓建议
         self.create_card("调仓提示", "rebalance")
-        
-        # 底部按钮栏
-        self.footer_frame = tk.Frame(self.main_container, bg=self.colors['bg'])
-        self.footer_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
-        
-        self.refresh_btn = tk.Button(self.footer_frame, text="🔄 刷新数据", command=self.update_data,
-                                   font=("Microsoft YaHei UI", 10), bg=self.colors['primary'], 
-                                   fg='white', activebackground='#357ABD', activeforeground='white',
-                                   relief=tk.FLAT, pady=8, cursor="hand2")
-        self.refresh_btn.pack(fill=tk.X)
-        
-        # 状态栏
-        self.status_var = tk.StringVar(value="准备就绪")
-        self.status_bar = tk.Label(self.footer_frame, textvariable=self.status_var, font=("Microsoft YaHei UI", 8),
-                                 bg=self.colors['bg'], fg=self.colors['text_light'], pady=5)
-        self.status_bar.pack()
         
         # 初始加载
         if skip_initial_update:
@@ -129,6 +147,24 @@ class StrategyWidget:
             threading.Thread(target=self._load_local_data_only, daemon=True).start()
         else:
             self.update_data()
+
+    def _on_frame_configure(self, event):
+        """当主容器尺寸变化时，更新 Canvas 的滚动范围"""
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _on_canvas_configure(self, event):
+         """当 Canvas 宽度变化时，让主容器宽度也跟着变"""
+         self.canvas.itemconfigure(self.canvas_window, width=event.width)
+         # 动态调整文本换行宽度 (减去边距)
+         new_wraplength = event.width - 40
+         if hasattr(self, 'history_info'):
+             self.history_info.config(wraplength=new_wraplength)
+         if hasattr(self, 'rebalance_info'):
+             self.rebalance_info.config(wraplength=new_wraplength)
+
+    def _on_mousewheel(self, event):
+        """支持鼠标滚轮"""
+        self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
 
     def setup_styles(self):
         # 主要是为了给 Text 框等设置圆角效果（Tkinter 模拟）
@@ -146,10 +182,15 @@ class StrategyWidget:
                  bg=self.colors['card'], fg=self.colors['primary']).pack(anchor=tk.W, pady=(0, 5))
         
         if name == "holdings":
-            self.holdings_list = tk.Text(inner, height=6, font=("Microsoft YaHei UI", 9),
+            self.holdings_list = tk.Text(inner, height=4, font=("Microsoft YaHei UI", 9),
                                        bg=self.colors['card'], fg=self.colors['text'],
                                        relief=tk.FLAT, padx=5)
             self.holdings_list.pack(fill=tk.BOTH, expand=True)
+        elif name == "history":
+            self.history_info = tk.Label(inner, text="等待加载...", font=("Microsoft YaHei UI", 9),
+                                         bg=self.colors['card'], fg=self.colors['text_light'],
+                                         justify=tk.LEFT, wraplength=280)
+            self.history_info.pack(anchor=tk.W, fill=tk.X)
         else:
             self.rebalance_info = tk.Label(inner, text="等待加载...", font=("Microsoft YaHei UI", 9),
                                          bg=self.colors['card'], fg=self.colors['text'],
@@ -192,33 +233,49 @@ class StrategyWidget:
 
     def _update_ui(self, state):
         print(f"Updating UI with state from {state['date']}...")
-        print(f"Holdings: {state['holdings']}")
         self.date_var.set(f"数据日期: {state['date']}")
         self.status_var.set(f"最后更新: {time.strftime('%H:%M:%S')}")
         
-        # 更新持仓
+        # 1. 更新当前持仓
         self.holdings_list.delete(1.0, tk.END)
-        for asset in state['holdings']:
-            self.holdings_list.insert(tk.END, f"✅ {asset}\n")
+        if state['holdings']:
+            for asset in state['holdings']:
+                self.holdings_list.insert(tk.END, f"✅ {asset}\n")
+        else:
+            self.holdings_list.insert(tk.END, "当前空仓\n")
         
-        # 更新调仓信息
+        # 2. 更新历史调仓 (新增)
+        hist = state.get('last_rebalance_info', {})
+        hist_text = f"最近调仓日: {hist.get('date', 'N/A')}"
+        if hist.get('actions'):
+            hist_text += "\n" + "\n".join([f"• {a}" for a in hist['actions'][:3]]) # 最多显示3条
+            if len(hist['actions']) > 3: hist_text += "\n..."
+        else:
+            hist_text += "\n(暂无记录)"
+        self.history_info.config(text=hist_text)
+        
+        # 3. 更新调仓提示 (今日/下次)
         msg = f"下次调仓: {state.get('next_rebalance', 'N/A')}\n"
         if state.get('is_rebalance_day'):
-            msg += "⚠️ 今日建议调仓！"
+            msg += "⚠️ 今日建议调仓！\n"
             self.rebalance_info.config(fg=self.colors['danger'])
+            if state.get('actions'):
+                msg += "今日建议操作:\n" + "\n".join([f"• {a}" for a in state['actions']])
+            else:
+                msg += "今日无变动动作。"
         else:
-            msg += "✨ 暂无调仓动作"
+            msg += "✨ 今日暂无调仓动作"
             self.rebalance_info.config(fg=self.colors['success'])
-            
-        if state.get('actions'):
-            msg += "\n建议操作:\n" + "\n".join([f"• {a}" for a in state['actions']])
             
         self.rebalance_info.config(text=msg)
 
     def run(self):
         print("Starting Tkinter mainloop...")
-        # 窗口美化细节: 禁止缩放
-        self.root.resizable(False, False)
+        # 允许窗口缩放
+        self.root.resizable(True, True)
+        # 设置最小尺寸，防止缩得太小
+        self.root.update()
+        self.root.minsize(300, 400)
         try:
             self.root.mainloop()
             print("Tkinter mainloop exited.")
