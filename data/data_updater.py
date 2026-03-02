@@ -113,6 +113,55 @@ def extract_code_from_filename(filename):
         return match.group(1)
     return None
 
+def save_to_daily_data(code, df):
+    """
+    将最新的数据维护到 daily_data 文件夹下的文件中。
+    如果文件已存在，则读取并合并，避免重复，确保数据不断扩充。
+    """
+    daily_path = os.path.join(DAILY_DATA_DIR, f"daily_{code}.xlsx")
+    
+    if df is None or df.empty:
+        return
+        
+    try:
+        # 统一日期列名
+        date_col = '交易时间'
+        if date_col not in df.columns:
+            # 尝试寻找日期列
+            possible_date_cols = [c for c in df.columns if '时间' in str(c) or '日期' in str(c)]
+            if possible_date_cols:
+                df = df.rename(columns={possible_date_cols[0]: date_col})
+            else:
+                return
+
+        # 确保日期格式统一为 date 对象
+        df[date_col] = pd.to_datetime(df[date_col]).dt.date
+        
+        if os.path.exists(daily_path):
+            try:
+                df_old = pd.read_excel(daily_path)
+                if not df_old.empty:
+                    # 统一旧数据的日期格式
+                    old_date_col = [c for c in df_old.columns if '时间' in str(c) or '日期' in str(c)][0]
+                    df_old[old_date_col] = pd.to_datetime(df_old[old_date_col]).dt.date
+                    if old_date_col != date_col:
+                        df_old = df_old.rename(columns={old_date_col: date_col})
+                    
+                    # 合并、去重、排序
+                    df_combined = pd.concat([df_old, df], ignore_index=True)
+                    df_combined = df_combined.drop_duplicates(subset=[date_col], keep='last')
+                    df_combined = df_combined.sort_values(date_col)
+                    df_combined.to_excel(daily_path, index=False)
+                    return
+            except Exception as e:
+                print(f"  ⚠️ 读取旧 daily_data 失败 ({code}): {e}，将直接覆盖。")
+        
+        # 如果文件不存在或读取失败，直接保存当前数据
+        df.sort_values(date_col).to_excel(daily_path, index=False)
+        
+    except Exception as e:
+        print(f"  ⚠️ 维护 daily_data 失败 ({code}): {e}")
+
 def update_etf_data(code, filepath):
     """
     使用多数据源获取 ETF 历史数据并更新到 Excel 文件
@@ -170,9 +219,8 @@ def update_etf_data(code, filepath):
                     # 保存主文件
                     df.to_excel(filepath, index=False)
                     
-                    # 备份最新一行到 daily_data
-                    daily_path = os.path.join(DAILY_DATA_DIR, f"daily_{code}.xlsx")
-                    df.tail(1).to_excel(daily_path, index=False)
+                    # 维护 daily_data (增量更新)
+                    save_to_daily_data(code, df)
                     
                     print(f"  ✅ {name} 更新成功! (最新日期: {df['交易时间'].iloc[-1]})")
                     return True
@@ -220,9 +268,8 @@ def update_stock_data(code, filepath):
                     # 保存主文件
                     df.to_excel(filepath, index=False)
                     
-                    # 备份最新一行到 daily_data
-                    daily_path = os.path.join(DAILY_DATA_DIR, f"daily_{code}.xlsx")
-                    df.tail(1).to_excel(daily_path, index=False)
+                    # 维护 daily_data (增量更新)
+                    save_to_daily_data(code, df)
                     
                     print(f"  ✅ {name} 更新成功!")
                     return True
@@ -255,15 +302,14 @@ def main():
             
         # 在调用接口前检查数据是否已是最新
         if not check_needs_update(f):
-            # 即使跳过了更新，也确保 daily_data 目录中有备份
-            daily_path = os.path.join(DAILY_DATA_DIR, f"daily_{code}.xlsx")
-            if not os.path.exists(daily_path):
-                try:
-                    df_temp = pd.read_excel(f)
-                    if not df_temp.empty:
-                        df_temp.tail(1).to_excel(daily_path, index=False)
-                except:
-                    pass
+            # 即使跳过了更新，也确保 daily_data 目录中有完整备份
+            try:
+                df_temp = pd.read_excel(f)
+                if not df_temp.empty:
+                    save_to_daily_data(code, df_temp)
+            except Exception as e:
+                print(f"  ⚠️ 自动补充 daily_data 失败 ({code}): {e}")
+            
             success_count += 1
             continue
             

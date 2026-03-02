@@ -61,12 +61,19 @@ def load_excel_data_from_dir(data_dir: str):
     if not files:
         print("未找到 .xlsx 文件。")
         return None, None
+    
+    print(f"找到 {len(files)} 个待加载文件...")
 
     # 用于存储每个资产的数据序列
     close_dict = {}  # 存储收盘价
     open_dict = {}   # 存储开盘价
 
-    for path in files:
+    for i, path in enumerate(files):
+        # 过滤临时文件
+        if os.path.basename(path).startswith("~$"):
+            continue
+        if (i + 1) % 10 == 0:
+            print(f"数据加载进度: {i+1}/{len(files)}...")
         try:
             # --- 1. 从文件名提取资产代码 ---
             # 假设文件名格式如 "K线导出_159915_创业板ETF.xlsx"

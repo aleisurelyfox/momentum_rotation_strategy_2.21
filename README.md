@@ -79,9 +79,11 @@ momentum_rotation_strategy_2.21/
 *   **`basic_config.py`**: 定义了数据的输入路径 (`DATA_PATH`) 和回测结果的保存路径 (`RESULTS_PATH`)。它还设定了回测的起止时间 (`START_DATE`, `END_DATE`)。
 *   **`strategy_config.py`**: 定义了策略的核心参数，如：
     *   `LOOKBACK`: 动量计算的回溯窗口（如 20 天）。
-    *   `HOLDING`: 持仓周期（如 20 天调仓一次）。
+    *   `MOMENTUM_WEIGHTS`: **[优化]** 多窗口加权动量权重（如 `{20: 0.4, 60: 0.6}`），兼顾短中长期趋势。
+    *   `HOLDING`: 持仓周期（如 10 天调仓一次）。
     *   `TOP_K`: 每次持有的资产数量（如 3 只）。
-    *   `TARGET_VOL`: 目标波动率（如 0.15 即 15%）。
+    *   `BUFFER_THRESHOLD`: **[优化]** 换仓缓冲区阈值（如 `0.01` 即 1%），减少微小波动导致的过度换手。
+    *   `TARGET_VOL`: 目标波动率（如 0.10 即 10%）。
     *   `BUY_COST` / `SELL_COST`: 交易费率。
 
 ### 3.2 数据模块 (`data/`)
@@ -91,8 +93,8 @@ momentum_rotation_strategy_2.21/
 ### 3.3 策略模块 (`strategy/`)
 这是项目的核心大脑。
 *   **`momentum_strategy.py`**:
-    *   `select_top_k()`: 根据过去 `LOOKBACK` 天的收益率排名，选出前 `TOP_K` 只资产。
-    *   `apply_ma_filter()`: 检查资产价格是否高于其 `MA_WINDOW` 日均线，若低于均线则不持有（风控）。
+    *   `select_top_k()`: 根据动量指标排名，选出前 `TOP_K` 只资产。**支持缓冲区机制**：仅当新资产动量显著高于旧资产时才换仓。
+    *   `apply_ma_filter()`: 检查资产价格是否高于其 `MA_WINDOW` 日均线，若低于均线则不持有（个股风控）。
     *   `apply_vol_target()`: 根据历史波动率调整总仓位，确保组合风险可控。
     *   `apply_regime_filter()`: 根据基准指数（Benchmark）的走势判断市场状态，若处于熊市则降低仓位。
 *   **`rebalance.py`**:
@@ -119,13 +121,13 @@ momentum_rotation_strategy_2.21/
 *   提供交互式图表（Plotly），展示净值走势、回撤曲线、月度收益热力图等。
 *   包含“原始数据查询”功能，支持查看和下载详细的调仓记录。
 
-## 4. 数据流向 (Data Flow)
+## 5. 数据流向 (Data Flow)
 
 1.  **Raw CSVs** -> `data_loader` -> **DataFrames** (Open/Close Prices)
-2.  **DataFrames** + **Config** -> `momentum_strategy` -> **Target Weights** (目标持仓权重)
-3.  **Target Weights** + **Prices** -> `backtest_engine` -> **Daily Returns & NAV** (净值)
-4.  **NAV** -> `performance_metrics` -> **KPIs** (各项指标)
-5.  **KPIs** + **Logs** -> `file_io` -> **Saved Files** (JSON/CSV)
+2.  **DataFrames** + **Config** -> `backtest_engine` (计算多窗口加权动量) -> **Weighted Momentum**
+3.  **Weighted Momentum** + **Buffer Logic** -> `momentum_strategy` -> **Target Weights** (目标持仓权重)
+4.  **Target Weights** + **Prices** -> `backtest_engine` -> **Daily Returns & NAV** (净值)
+5.  **NAV** -> `performance_metrics` -> **KPIs** (各项指标)
 6.  **Saved Files** -> `app.py` -> **User Interface** (前端展示)
 
 ---

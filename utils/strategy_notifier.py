@@ -35,7 +35,7 @@ import pandas as pd
 import numpy as np
 import json
 from datetime import datetime, timedelta
-from win10toast import ToastNotifier
+# from win10toast import ToastNotifier  # 移至内部延迟加载，防止卡死
 
 from config.basic_config import DATA_DIR, RESULT_DIR
 from data.data_loader import load_excel_data_from_dir
@@ -64,10 +64,26 @@ def get_asset_name_mapping():
 
 class StrategyNotifier:
     def __init__(self):
-        self.toaster = ToastNotifier()
+        # 延迟初始化 toaster，避免在某些环境下卡死
+        self._toaster = None
         # 动态获取配置
         from config import strategy_config as cfg
         self.cfg = cfg
+
+    @property
+    def toaster(self):
+        if self._toaster is None:
+            try:
+                from win10toast import ToastNotifier
+                self._toaster = ToastNotifier()
+            except Exception as e:
+                print(f"Warning: Failed to initialize ToastNotifier: {e}")
+                # 定义一个空的 show_toast 避免后续调用报错
+                class MockToaster:
+                    def show_toast(self, *args, **kwargs):
+                        print(f"Mock Notification: {args}")
+                self._toaster = MockToaster()
+        return self._toaster
 
     def get_latest_state(self):
         """

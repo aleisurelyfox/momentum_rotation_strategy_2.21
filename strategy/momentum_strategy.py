@@ -11,24 +11,32 @@ import numpy as np
 # 3. 风控：根据波动率目标调整仓位 (apply_vol_target)。
 # 4. 宏观风控：根据大盘走势调整仓位 (apply_regime_filter)。
 
-def select_top_k(momentum_df, schedule, top_k):
+def select_top_k(momentum_df, schedule, top_k, buffer=0.0, returns_df=None, corr_threshold=1.0):
     '''
-    根据动量指标选择排名前 K 的资产。
+    根据动量指标选择排名前 K 的资产，支持换仓缓冲区 (Buffer) 机制和相关性约束。
     
     参数:
         momentum_df: 动量因子矩阵 (行=日期, 列=资产)
         schedule: 调仓时间表 (Boolean Series, True表示该日需要调仓)
         top_k: 需要持有的资产数量
+        buffer: 换仓缓冲区阈值 (例如 0.01 表示新资产动量需比旧资产高 1% 才换仓)
+        returns_df: 资产每日收益率矩阵 (用于计算相关性)
+        corr_threshold: 相关性阈值 (0.0 ~ 1.0)，若新选资产与已选资产相关性高于此值，则跳过
         
     返回:
         weights: 目标持仓权重矩阵 (行=日期, 列=资产)
     '''
     # 初始化权重矩阵，全部设为 NaN
-    # 使用 NaN 是为了后续 ffill 时只填充非调仓日，而不覆盖调仓日的 0.0 (即卖出)
     weights = pd.DataFrame(np.nan, index=momentum_df.index, columns=momentum_df.columns)
     
     # 获取所有需要调仓的日期
     rebalance_dates = schedule[schedule].index
+    
+    # 用于记录上一次调仓选择的资产
+    last_selected = []
+    
+    # 预计算相关性矩阵（如果需要）
+    # 为了效率，我们只在调仓日计算相关性
     
     for date in rebalance_dates:
         # 如果某个调仓日在数据中不存在（例如节假日），跳过
@@ -41,28 +49,104 @@ def select_top_k(momentum_df, schedule, top_k):
         # 将资产按动量从大到小排序
         sorted_assets = row.sort_values(ascending=False)
         
-        # 筛选出动量为正的前 Top K 个资产
-        selected = []
-        for asset, mom in sorted_assets.items():
-            if mom > 0 and not np.isnan(mom):
-                selected.append(asset)
-            # 选够了 K 个就停止
-            if len(selected) >= top_k:
-                break
+        # 筛选出动量为正的所有合格资产
+        eligible_assets = sorted_assets[sorted_assets > 0].index.tolist()
         
+        if not eligible_assets:
+            selected = []
+        else:
+            # 获取用于计算相关性的历史数据 (过去 60 天)
+            if returns_df is not None and corr_threshold < 1.0:
+                hist_returns = returns_df.loc[:date].iloc[-60:]
+                # 仅保留在备选池中的资产
+                hist_returns = hist_returns[eligible_assets]
+                # 计算相关性矩阵
+                corr_matrix = hist_returns.corr()
+            else:
+                corr_matrix = None
+
+            def is_highly_correlated(new_asset, current_selected):
+                if corr_matrix is None or not current_selected:
+                    return False
+                for asset in current_selected:
+                    if asset in corr_matrix.index and new_asset in corr_matrix.columns:
+                        if corr_matrix.loc[new_asset, asset] > corr_threshold:
+                            return True
+                return False
+
+            # 如果没有上一次持仓，或者缓冲区为 0，直接选前 K 个（考虑相关性）
+            if not last_selected or buffer <= 0:
+                selected = []
+                for asset in eligible_assets:
+                    if len(selected) >= top_k:
+                        break
+                    if not is_highly_correlated(asset, selected):
+                        selected.append(asset)
+            else:
+                # 缓冲区逻辑：
+                # 1. 保留仍在合格列表中的旧资产
+                # 2. 只有当新资产的动量比旧资产高出 buffer 时，才进行替换
+                
+                # 当前正在持有的且依然合格的资产
+                current_still_eligible = [a for a in last_selected if a in eligible_assets]
+                
+                # 备选的新资产（不在当前持仓中的合格资产）
+                candidates = [a for a in eligible_assets if a not in current_still_eligible]
+                
+                selected = current_still_eligible.copy()
+                
+                # 如果当前持有的合格资产少于 K 个，先补齐 (考虑相关性)
+                while len(selected) < top_k and candidates:
+                    cand = candidates.pop(0)
+                    if not is_highly_correlated(cand, selected):
+                        selected.append(cand)
+                
+                # 如果当前持有的合格资产等于 K 个，检查是否需要替换 (考虑相关性)
+                if len(selected) == top_k and candidates:
+                    selected_sorted = row[selected].sort_values()
+                    
+                    for i in range(len(selected_sorted)):
+                        old_asset = selected_sorted.index[i]
+                        old_mom = selected_sorted.iloc[i]
+                        
+                        if not candidates:
+                            break
+                        
+                        # 找到第一个不高度相关且动量足够强的新资产
+                        best_new_asset = None
+                        for j in range(len(candidates)):
+                            cand = candidates[j]
+                            # 核心逻辑：新资产动量 > 旧资产动量 + buffer
+                            if row[cand] > (old_mom + buffer):
+                                # 检查相关性 (排除掉当前的 old_asset)
+                                others = [a for a in selected if a != old_asset]
+                                if not is_highly_correlated(cand, others):
+                                    best_new_asset = cand
+                                    candidates.pop(j)
+                                    break
+                            else:
+                                # 候选者动量不够强
+                                break
+                                
+                        if best_new_asset:
+                            selected.remove(old_asset)
+                            selected.append(best_new_asset)
+                            selected_sorted = row[selected].sort_values()
+                        else:
+                            # 没找到合适的替换者
+                            break
+
         # 分配权重
-        # 首先将当天的所有权重重置为 0.0 (表示默认不持有)
         weights.loc[date] = 0.0
-        
-        # 采用等权重分配：如果有 N 个被选中的资产，每个分配 1/N 的仓位
         if selected:
             w = 1.0 / len(selected)
             for asset in selected:
                 weights.loc[date, asset] = w
+        
+        # 更新上一次选择的资产
+        last_selected = selected
                 
     # --- 权重填充 (Forward Fill) ---
-    # 此时，调仓日有具体的权重 (0.0 或正值)，非调仓日为 NaN。
-    # ffill 会把上一个调仓日的权重延续到下一个调仓日之前。
     weights = weights.ffill().fillna(0.0)
     
     return weights

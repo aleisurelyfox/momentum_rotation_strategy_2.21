@@ -14,7 +14,7 @@ def ensure_dir(path):
     if not os.path.exists(path):
         os.makedirs(path)
 
-def save_results(result_dir, metrics, params, rebalance_log, nav_df):
+def save_results(result_dir, metrics, params, rebalance_log, nav_df, contributions=None):
     '''
     将所有回测结果保存到指定目录。
     
@@ -24,6 +24,7 @@ def save_results(result_dir, metrics, params, rebalance_log, nav_df):
         params: 策略参数字典
         rebalance_log: 调仓记录 (DataFrame) - 这里暂存为权重矩阵
         nav_df: 净值数据 (DataFrame)
+        contributions: 资产贡献 (DataFrame)
     '''
     ensure_dir(result_dir)
     
@@ -52,7 +53,11 @@ def save_results(result_dir, metrics, params, rebalance_log, nav_df):
     # 3. 保存每日净值 (net_value.csv)
     nav_df.to_csv(os.path.join(result_dir, "net_value.csv"))
     
-    # 4. 保存策略参数 (params.json)
+    # 4. 保存资产贡献 (contributions.csv)
+    if contributions is not None:
+        contributions.to_csv(os.path.join(result_dir, "contributions.csv"))
+        
+    # 5. 保存策略参数 (params.json)
     # 这样我们以后看结果时，知道是用了什么参数跑出来的
     with open(os.path.join(result_dir, "params.json"), "w", encoding='utf-8') as f:
         json.dump(params, f, indent=4, ensure_ascii=False)

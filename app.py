@@ -6,6 +6,16 @@ import os
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import sys
+
+# 将项目根目录添加到路径，以便导入策略模块
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.append(BASE_DIR)
+
+from backtest.backtest_engine import run_backtest
+from data.data_loader import load_excel_data_from_dir
+import config.basic_config as basic_conf
 
 # ==========================================
 # 策略看板应用 (Strategy Dashboard App)
@@ -145,6 +155,10 @@ def load_data(result_path):
     if os.path.exists(weights_path):
         data["weights"] = pd.read_csv(weights_path, index_col=0, parse_dates=True)
         
+    contributions_path = os.path.join(result_path, "contributions.csv")
+    if os.path.exists(contributions_path):
+        data["contributions"] = pd.read_csv(contributions_path, index_col=0, parse_dates=True)
+        
     return data
 
 def calculate_monthly_returns(nav_series):
@@ -278,6 +292,180 @@ def plot_annual_returns(annual_ret):
     fig.update_layout(showlegend=False)
     return fig
 
+# 资产与板块映射字典
+ASSET_SECTOR_MAP = {
+    "159201": "风格-自由现金流",
+    "159691": "红利-港股红利",
+    "159819": "科技-人工智能",
+    "159915": "宽基-创业板",
+    "159919": "宽基-沪深300",
+    "159980": "周期-有色金属",
+    "510880": "红利-上证红利",
+    "511990": "现金-货币ETF",
+    "512800": "金融-银行",
+    "512880": "金融-证券",
+    "563300": "宽基-中证2000",
+    "588050": "宽基-科创50",
+    "588100": "科技-科创信息"
+}
+
+def plot_attribution_analysis(contributions_df):
+    """绘制归因分析图表"""
+    if contributions_df is None or contributions_df.empty:
+        return None, None
+    
+    # 1. 资产维度贡献
+    asset_contrib = contributions_df.sum().sort_values(ascending=False)
+    asset_names = [f"{a}({ASSET_SECTOR_MAP.get(a.split('.')[0], '未知')})" for a in asset_contrib.index]
+    
+    fig_asset = px.bar(
+        x=asset_contrib.values,
+        y=asset_names,
+        orientation='h',
+        labels={'x': '累计收益贡献', 'y': '资产'},
+        title="💰 资产维度收益贡献",
+        color=asset_contrib.values,
+        color_continuous_scale="RdBu_r",
+        color_continuous_midpoint=0
+    )
+    fig_asset.update_layout(yaxis={'categoryorder':'total ascending'})
+    
+    # 2. 板块维度贡献
+    # 提取代码部分进行映射
+    sector_contrib = contributions_df.copy()
+    # 映射列名为板块名
+    sector_columns = {}
+    for col in sector_contrib.columns:
+        code = col.split('.')[0]
+        sector = ASSET_SECTOR_MAP.get(code, "其他")
+        sector_columns[col] = sector
+        
+    # 按板块聚合
+    sector_contrib = sector_contrib.rename(columns=sector_columns)
+    sector_contrib = sector_contrib.groupby(level=0, axis=1).sum()
+    sector_total = sector_contrib.sum().sort_values(ascending=False)
+    
+    fig_sector = px.pie(
+        names=sector_total.index,
+        values=np.abs(sector_total.values), # 使用绝对值展示占比，但颜色区分正负
+        title="📂 板块维度收益分布 (绝对值占比)",
+        hole=0.4,
+        color=sector_total.index,
+        color_discrete_sequence=px.colors.qualitative.Pastel
+    )
+    
+    return fig_asset, fig_sector
+
+class MockConfig:
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+@st.cache_data
+def run_monte_carlo_sim(base_params, n_sims=10):
+    """
+    运行蒙特卡洛模拟：在 LOOKBACK 参数 ±20% 范围内随机抽样，观察策略表现。
+    """
+    # 加载数据
+    data_dir = basic_conf.DATA_DIR
+    price_open, price_close = load_excel_data_from_dir(data_dir)
+    if price_close is None:
+        return None
+        
+    # 时间对齐
+    price_close.index = pd.to_datetime(price_close.index)
+    price_close = price_close.sort_index()
+    if price_open is not None:
+        price_open.index = pd.to_datetime(price_open.index)
+        price_open = price_open.sort_index()
+        
+    # 截取数据
+    if hasattr(basic_conf, 'START_DATE'):
+        price_close = price_close.loc[basic_conf.START_DATE:]
+        if price_open is not None:
+            price_open = price_open.loc[basic_conf.START_DATE:]
+            
+    base_lookback = base_params.get("LOOKBACK", 20)
+    results = []
+    
+    # 进度条
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+    
+    # 模拟
+    for i in range(n_sims):
+        # ±20% 范围内波动
+        variation = np.random.uniform(-0.2, 0.2)
+        new_lookback = int(base_lookback * (1 + variation))
+        
+        # 确保最小值为 5
+        new_lookback = max(5, new_lookback)
+        
+        # 构造新参数
+        sim_params = base_params.copy()
+        sim_params["LOOKBACK"] = new_lookback
+        
+        # 运行回测
+        config_obj = MockConfig(**sim_params)
+        strat_ret, nav, _, _, _, _ = run_backtest(price_open, price_close, config_obj)
+        
+        results.append({
+            'lookback': new_lookback,
+            'nav': nav,
+            'final_nav': nav.iloc[-1]
+        })
+        
+        progress_bar.progress((i + 1) / n_sims)
+        status_text.text(f"正在进行第 {i+1}/{n_sims} 次模拟 (LOOKBACK={new_lookback})...")
+        
+    progress_bar.empty()
+    status_text.empty()
+    
+    return results
+
+def plot_monte_carlo(mc_results, original_nav):
+    """绘制蒙特卡洛模拟结果"""
+    if not mc_results:
+        return None
+        
+    fig = go.Figure()
+    
+    # 绘制所有模拟曲线 (灰色细线)
+    for i, res in enumerate(mc_results):
+        fig.add_trace(go.Scatter(
+            x=res['nav'].index,
+            y=res['nav'].values,
+            mode='lines',
+            line=dict(color='lightgrey', width=1),
+            opacity=0.5,
+            name=f"Sim {i+1} (LB={res['lookback']})",
+            showlegend=False
+        ))
+        
+    # 绘制原始净值曲线 (红色粗线)
+    fig.add_trace(go.Scatter(
+        x=original_nav.index,
+        y=original_nav.values,
+        mode='lines',
+        line=dict(color='#FF4B4B', width=3),
+        name="当前策略 (原始参数)"
+    ))
+    
+    # 统计信息
+    final_navs = [res['final_nav'] for res in mc_results]
+    mean_final = np.mean(final_navs)
+    std_final = np.std(final_navs)
+    
+    fig.update_layout(
+        title=f"🎲 蒙特卡洛模拟 (±20% LOOKBACK 鲁棒性测试)<br><sup>平均期末净值: {mean_final:.2f}, 标准差: {std_final:.2f}</sup>",
+        xaxis_title="日期",
+        yaxis_title="净值",
+        hovermode="x",
+        height=500
+    )
+    
+    return fig
+
 # ==========================================
 # 主程序 (Main App)
 # ==========================================
@@ -303,6 +491,8 @@ def main():
         - [核心指标](#kpi)
         - [净值曲线](#equity)
         - [周期收益](#returns)
+        - [归因分析](#attribution)
+        - [鲁棒性测试](#robustness)
         - [风险分析](#risk)
         - [持仓分析](#portfolio)
         - [数据明细](#data)
@@ -505,7 +695,53 @@ def main():
             else:
                 st.info("数据不足以计算年度收益")
 
-    # --- 5. 风险分析 ---
+    # --- 5. 归因分析 (Attribution Analysis) ---
+    st.markdown("<div id='attribution'></div>", unsafe_allow_html=True)
+    attr_help = """
+    ### 作用
+    分析收益的来源，识别哪些资产或板块是主要的贡献者，哪些是拖累。
+    """
+    st.header("🎯 收益归因分析", help=attr_help)
+    st.markdown("---")
+    
+    if "contributions" in data:
+        fig_asset, fig_sector = plot_attribution_analysis(data["contributions"])
+        
+        col_attr1, col_attr2 = st.columns([1, 1])
+        with col_attr1:
+            if fig_asset:
+                st.plotly_chart(fig_asset, use_container_width=True)
+        with col_attr2:
+            if fig_sector:
+                st.plotly_chart(fig_sector, use_container_width=True)
+    else:
+        st.info("该回测记录未包含归因数据，请运行最新代码生成 contributions.csv")
+
+    # --- 6. 鲁棒性测试 (Monte Carlo) ---
+    st.markdown("<div id='robustness'></div>", unsafe_allow_html=True)
+    mc_help = """
+    ### 作用
+    测试策略对参数变化的敏感度。如果参数发生微小变化（如 ±20%），策略表现依然稳定，说明策略具有较强的鲁棒性，而非“参数陷阱”。
+    """
+    st.header("🎲 鲁棒性测试 (蒙特卡洛)", help=mc_help)
+    st.markdown("---")
+    
+    with st.expander("点击展开蒙特卡洛模拟"):
+        st.write("我们将随机调整 `LOOKBACK` 参数 (±20%) 并运行多次回测，观察收益分布。")
+        n_sims = st.slider("模拟次数", 5, 30, 10)
+        
+        if st.button("🚀 开始模拟分析"):
+            if "params" in data:
+                mc_results = run_monte_carlo_sim(data["params"], n_sims=n_sims)
+                if mc_results:
+                    fig_mc = plot_monte_carlo(mc_results, nav_df['Strategy'])
+                    st.plotly_chart(fig_mc, use_container_width=True)
+                else:
+                    st.error("模拟运行失败，请检查数据路径。")
+            else:
+                st.warning("未找到策略参数，无法运行模拟。")
+
+    # --- 7. 风险分析 ---
     st.markdown("<div id='risk'></div>", unsafe_allow_html=True)
     risk_help = """
     ### 作用

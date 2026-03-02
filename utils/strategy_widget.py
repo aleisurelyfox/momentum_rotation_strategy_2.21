@@ -38,7 +38,6 @@ from utils.strategy_notifier import StrategyNotifier
 
 class StrategyWidget:
     def __init__(self, skip_initial_update=False):
-        print("Initializing StrategyWidget...")
         self.root = tk.Tk()
         self.root.title("策略实时监控面板")
         
@@ -57,12 +56,10 @@ class StrategyWidget:
         
         self.root.geometry(alignstr)
         
-        print("Initializing StrategyNotifier...")
         try:
             self.notifier = StrategyNotifier()
-            print("StrategyNotifier initialized.")
         except Exception as e:
-            print(f"FAILED to initialize StrategyNotifier: {e}")
+            print(f"[ERROR] FAILED to initialize StrategyNotifier: {e}")
             import traceback
             traceback.print_exc()
             raise
@@ -87,8 +84,8 @@ class StrategyWidget:
         
         # --- 新增滚动条支持 ---
         # 1. 创建底部固定栏 (刷新按钮和状态)
-        self.fixed_footer = tk.Frame(self.root, bg=self.colors['bg'], padx=15, pady=(0, 10))
-        self.fixed_footer.pack(side=tk.BOTTOM, fill=tk.X)
+        self.fixed_footer = tk.Frame(self.root, bg=self.colors['bg'], padx=15, pady=5)
+        self.fixed_footer.pack(side=tk.BOTTOM, fill=tk.X, pady=(0, 10))
         
         self.refresh_btn = tk.Button(self.fixed_footer, text="🔄 刷新数据", command=self.update_data,
                                    font=("Microsoft YaHei UI", 10), bg=self.colors['primary'], 
@@ -270,7 +267,6 @@ class StrategyWidget:
         self.rebalance_info.config(text=msg)
 
     def run(self):
-        print("Starting Tkinter mainloop...")
         # 允许窗口缩放
         self.root.resizable(True, True)
         # 设置最小尺寸，防止缩得太小
@@ -278,9 +274,8 @@ class StrategyWidget:
         self.root.minsize(300, 400)
         try:
             self.root.mainloop()
-            print("Tkinter mainloop exited.")
         except Exception as e:
-            print(f"Error in mainloop: {e}")
+            print(f"[ERROR] Error in mainloop: {e}")
             raise
 
 if __name__ == "__main__":

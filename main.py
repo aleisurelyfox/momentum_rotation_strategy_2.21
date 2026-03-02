@@ -65,8 +65,8 @@ def main():
     # -----------------------------------------------------------
     print("\n2. 启动回测引擎...")
     # 核心步骤：传入数据和配置，计算策略收益
-    # strat_ret: 策略收益率, nav: 净值, weights: 持仓权重, bench_ret: 基准收益, bench_nav: 基准净值
-    strat_ret, nav, weights, bench_ret, bench_nav = run_backtest(price_open, price_close, strat_conf)
+    # strat_ret: 策略收益率, nav: 净值, weights: 持仓权重, bench_ret: 基准收益, bench_nav: 基准净值, contributions: 资产贡献
+    strat_ret, nav, weights, bench_ret, bench_nav, contributions = run_backtest(price_open, price_close, strat_conf)
     
     # -----------------------------------------------------------
     # 第三步：计算绩效指标 (Calculate Metrics)
@@ -123,8 +123,8 @@ def main():
     # 只保存配置模块中的大写变量（即配置参数），过滤掉内置变量
     params = {k: v for k, v in vars(strat_conf).items() if k.isupper()}
     
-    # 传入 weights 以保存持仓权重
-    save_results(result_dir, metrics, params, weights, nav_df)
+    # 传入 weights 和 contributions 以保存结果
+    save_results(result_dir, metrics, params, weights, nav_df, contributions)
     
     print("\n=== 回测完成 (Backtest Completed) ===")
     print(f"结果已保存至: {result_dir}")

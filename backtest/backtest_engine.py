@@ -51,19 +51,41 @@ def run_backtest(price_open_df, price_close_df, config):
     # 计算所有资产的每日收益率 (Daily Returns)
     daily_returns = compute_daily_returns(price_for_ret)
     
-    # 计算动量因子 (Momentum)
-    # 使用收盘价计算过去 LOOKBACK 天的涨幅
-    momentum_df = compute_momentum(price_close_df, config.LOOKBACK)
+    # --- 2. 计算动量因子 (Momentum) ---
+    print("正在计算动量因子...")
+    # 获取多窗口动量权重
+    mom_weights = getattr(config, 'MOMENTUM_WEIGHTS', None)
     
-    # --- 2. 生成调仓时间表 ---
+    if mom_weights and isinstance(mom_weights, dict):
+        # 多窗口加权动量
+        momentum_df = pd.DataFrame(0.0, index=price_close_df.index, columns=price_close_df.columns)
+        for window, weight in mom_weights.items():
+            momentum_df += compute_momentum(price_close_df, window) * weight
+        print(f"  使用多窗口加权动量: {mom_weights}")
+    else:
+        # 使用单一 LOOKBACK 动量
+        momentum_df = compute_momentum(price_close_df, config.LOOKBACK)
+        print(f"  使用单一窗口动量: {config.LOOKBACK}天")
+    
+    # --- 3. 生成调仓时间表 ---
     print("正在生成调仓计划...")
-    # 根据交易日历和 HOLDING 参数，确定哪些天需要检查调仓
-    schedule = make_rebalance_schedule(price_close_df.index, config.LOOKBACK, config.HOLDING)
+    # 确定最大回溯期，确保调仓计划生成正确
+    max_lookback = max(mom_weights.keys()) if (mom_weights and isinstance(mom_weights, dict)) else config.LOOKBACK
+    schedule = make_rebalance_schedule(price_close_df.index, max_lookback, config.HOLDING)
     
-    # --- 3. 选股 (Raw Weights) ---
-    print("正在执行选股逻辑...")
+    # --- 4. 选股 (Raw Weights) ---
+    print("正在执行选股逻辑 (包含换仓缓冲区与相关性约束)...")
+    buffer = getattr(config, 'BUFFER_THRESHOLD', 0.0)
+    corr_threshold = getattr(config, 'CORRELATION_THRESHOLD', 1.0)
     # 根据动量排名，生成初步的目标持仓权重
-    weights_raw = select_top_k(momentum_df, schedule, config.TOP_K)
+    weights_raw = select_top_k(
+        momentum_df, 
+        schedule, 
+        config.TOP_K, 
+        buffer=buffer, 
+        returns_df=daily_returns, 
+        corr_threshold=corr_threshold
+    )
     
     # --- 4. 均线择时 (MA Filter) ---
     print("正在应用均线过滤器...")
@@ -110,9 +132,12 @@ def run_backtest(price_open_df, price_close_df, config):
     # --- 7. 计算最终策略净值 (含交易成本) ---
     print("正在计算最终净值 (扣除交易成本)...")
     
+    # 每日资产贡献 (Asset Contributions)
+    # 逻辑：T日的贡献 = T-1日的持仓 * T日的资产涨跌幅
+    asset_contributions = weights_final.shift(1) * asset_returns
+    
     # 原始策略收益 (Gross Return)
-    # 最终策略收益 = 昨天的最终持仓 * 今天的资产收益
-    gross_strategy_ret = (weights_final.shift(1) * asset_returns).sum(axis=1)
+    gross_strategy_ret = asset_contributions.sum(axis=1)
     
     # 计算交易成本 (Transaction Costs)
     # 每日持仓变化量 (Delta Weights)
@@ -140,4 +165,4 @@ def run_backtest(price_open_df, price_close_df, config):
     nav = (1 + final_strategy_ret).cumprod()
     nav = nav / nav.iloc[0] # 归一化，从 1.0 开始
     
-    return final_strategy_ret, nav, weights_final, bench_ret, bench_nav
+    return final_strategy_ret, nav, weights_final, bench_ret, bench_nav, asset_contributions
